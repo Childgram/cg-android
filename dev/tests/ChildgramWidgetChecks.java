@@ -24,11 +24,12 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -37,9 +38,9 @@ import java.util.zip.DeflaterOutputStream;
 
 /** Synthetic, offline widgets only. Called by the parental suite, which restores its preferences. */
 public final class ChildgramWidgetChecks {
-    private static final String HTML = "<html><body>Childgram widget check<script>"
-            + "var n=0;function mark(){document.documentElement.setAttribute('data-conformance','childgram:'+ ++n);}"
-            + "mark();setInterval(mark,100);</script></body></html>";
+    private static final String HTML = "<html><body style='margin:0'><div id='box'>Childgram widget check</div><script>"
+            + "var n=0;function resize(){document.getElementById('box').style.height=(++n%2?160:240)+'px';}"
+            + "resize();setInterval(resize,200);</script></body></html>";
     private int assertions;
 
     public static int run(Instrumentation instrumentation) throws Exception {
@@ -55,9 +56,6 @@ public final class ChildgramWidgetChecks {
         Object[] serverFlags = new Object[UserConfig.MAX_ACCOUNT_COUNT];
         boolean[] originalFlags = new boolean[serverFlags.length];
         boolean originalIsolated = WidgetEngine.isolated;
-        boolean originalConformance = WidgetEngine.conformance;
-        boolean originalAttackScan = WidgetEngine.attackScan;
-        byte[] originalLimits = WidgetEngine.limits;
         String[] previewUrl = new String[1];
         Field configHandler = field(AppGlobalConfig.ConfigBoolean.class, "handler");
         Field configValue = null;
@@ -70,14 +68,11 @@ public final class ChildgramWidgetChecks {
                 configValue.setBoolean(serverFlags[account], false);
             }
             WidgetEngine.isolated = true;
-            WidgetEngine.conformance(true);
-            WidgetEngine.attackScan(false);
-            WidgetEngine.limits(null);
             expect("native widgets are disabled by parental default", WidgetSandboxSession.disabledByConfig());
-            Object connectionBefore = connection(WidgetRemoteEngine.INSTANCE);
             boolean keptBefore = field(WidgetRemoteEngine.class, "kept").getBoolean(WidgetRemoteEngine.INSTANCE);
             WidgetSandboxSession.prewarmEngine(instrumentation.getTargetContext());
-            expect("parental default does not bind the remote engine", connection(WidgetRemoteEngine.INSTANCE) == connectionBefore);
+            WidgetSandboxSession.expectSession();
+            expect("parental default does not bind any widget engine", firstProcess(WidgetRemoteEngine.INSTANCE) == null);
             expect("parental default does not retain a prewarmed engine",
                     field(WidgetRemoteEngine.class, "kept").getBoolean(WidgetRemoteEngine.INSTANCE) == keptBefore);
             normal[0] = new WidgetSandboxSession(instrumentation.getTargetContext(), HTML, false, 1);
@@ -139,21 +134,17 @@ public final class ChildgramWidgetChecks {
                 instrumentation.runOnMainSync(WidgetMedia::onParentalSettingsChanged);
             }
             expect("parent can allow native widgets", !WidgetSandboxSession.disabledByConfig());
-            CountDownLatch normalRan = new CountDownLatch(1), previewRan = new CountDownLatch(1);
-            AtomicInteger normalMarkers = new AtomicInteger(), previewMarkers = new AtomicInteger();
+            WidgetSandboxSession.prewarmEngine(instrumentation.getTargetContext());
+            WidgetSandboxSession.expectSession();
             normal[0] = new WidgetSandboxSession(instrumentation.getTargetContext(), HTML, false, 1);
-            instrumentation.runOnMainSync(() -> {
-                normal[0].setConformanceListener(value -> {
-                    if (value.startsWith("childgram:")) { normalMarkers.incrementAndGet(); normalRan.countDown(); }
-                });
-                normal[0].setVisible(true);
-            });
+            instrumentation.runOnMainSync(() -> normal[0].setVisible(true));
             normal[0].start(320, false);
-            expect("allowed native widget executes harmless JavaScript", normalRan.await(15, TimeUnit.SECONDS));
+            expect("allowed native widget executes harmless JavaScript", rendersResize(instrumentation, normal[0]));
             expect("allowed widget uses the remote engine", field(WidgetSandboxSession.class, "engine").get(normal[0]) == WidgetRemoteEngine.INSTANCE);
             long normalHandle = sessionHandle(normal[0]);
             expect("allowed widget owns a remote client handle", normalHandle != 0 && clients(WidgetRemoteEngine.INSTANCE).containsKey(normalHandle));
-            Object connected = connection(WidgetRemoteEngine.INSTANCE);
+            Object client = clients(WidgetRemoteEngine.INSTANCE).get(normalHandle);
+            Object connected = field(client.getClass(), "process").get(client);
             IWidgetEngine remoteService = (IWidgetEngine) field(connected.getClass(), "engine").get(connected);
             expect("widget service Binder belongs to another process", remoteService != null
                     && remoteService.asBinder().queryLocalInterface("org.telegram.utils.twidget.IWidgetEngine") == null);
@@ -163,10 +154,7 @@ public final class ChildgramWidgetChecks {
             expect("allowing widgets resumes an already shown preview", previewMessage != null);
             previewSession[0] = (WidgetSandboxSession) field(WidgetSandboxMessage.class, "session").get(previewMessage);
             expect("allowed inline preview has a session", previewSession[0] != null);
-            instrumentation.runOnMainSync(() -> previewSession[0].setConformanceListener(value -> {
-                if (value.startsWith("childgram:")) { previewMarkers.incrementAndGet(); previewRan.countDown(); }
-            }));
-            expect("allowed inline preview executes harmless JavaScript", previewRan.await(15, TimeUnit.SECONDS));
+            expect("allowed inline preview executes harmless JavaScript", rendersResize(instrumentation, previewSession[0]));
             long previewHandle = sessionHandle(previewSession[0]);
             expect("allowed inline preview owns a remote client handle", previewHandle != 0
                     && clients(WidgetRemoteEngine.INSTANCE).containsKey(previewHandle));
@@ -176,19 +164,18 @@ public final class ChildgramWidgetChecks {
             expect("enabling restriction closes an existing remote session", normal[0].closed() && sessionHandle(normal[0]) == 0);
             expect("enabling restriction closes the live inline preview", previewSession[0].closed() && sessionHandle(previewSession[0]) == 0);
             expect("closed preview returns to its placeholder", field(WidgetInlinePreview.class, "message").get(preview[0]) == null);
-            // Drain queued callbacks before checking that closed sessions stop reporting conformance markers.
-            SystemClock.sleep(300);
-            instrumentation.waitForIdleSync();
-            int normalStopped = normalMarkers.get(), previewStopped = previewMarkers.get();
+            int normalStopped = normal[0].records, previewStopped = previewSession[0].records;
             SystemClock.sleep(600);
             instrumentation.waitForIdleSync();
-            expect("blocked normal widget reports no further conformance callbacks", normalMarkers.get() == normalStopped);
-            expect("blocked preview reports no further conformance callbacks", previewMarkers.get() == previewStopped);
+            expect("blocked normal widget publishes no further frames", normal[0].records == normalStopped);
+            expect("blocked preview publishes no further frames", previewSession[0].records == previewStopped);
             long destroyDeadline = SystemClock.elapsedRealtime() + 2000;
+            while (firstProcess(WidgetRemoteEngine.INSTANCE) != null && SystemClock.elapsedRealtime() < destroyDeadline) {
+                SystemClock.sleep(20);
+            }
             Map<?, ?> remoteClients = clients(WidgetRemoteEngine.INSTANCE);
-            while ((remoteClients.containsKey(normalHandle) || remoteClients.containsKey(previewHandle))
-                    && SystemClock.elapsedRealtime() < destroyDeadline) SystemClock.sleep(20);
             expect("blocking releases both remote client handles", !remoteClients.containsKey(normalHandle) && !remoteClients.containsKey(previewHandle));
+            expect("blocking closes all active and spare engine processes", firstProcess(WidgetRemoteEngine.INSTANCE) == null);
             expect("blocking does not delete preview metadata", WidgetMedia.isPreview(previewUrl[0]));
         } finally {
             try {
@@ -200,15 +187,29 @@ public final class ChildgramWidgetChecks {
                 });
             } finally {
                 WidgetEngine.isolated = originalIsolated;
-                WidgetEngine.conformance(originalConformance);
-                WidgetEngine.attackScan(originalAttackScan);
-                WidgetEngine.limits(originalLimits);
                 if (previewUrl[0] != null) ((Map<?, ?>) field(WidgetMedia.class, "entries").get(null)).remove(previewUrl[0]);
                 for (int account = 0; account < serverFlags.length; account++) {
                     if (serverFlags[account] != null) configValue.setBoolean(serverFlags[account], originalFlags[account]);
                 }
             }
         }
+    }
+
+    private static boolean rendersResize(Instrumentation instrumentation, WidgetSandboxSession session) {
+        int[] height = new int[1];
+        int first = 0;
+        long deadline = SystemClock.elapsedRealtime() + 15_000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            instrumentation.runOnMainSync(() -> {
+                if (session.hasLoadedFrame()) height[0] = session.frame().height;
+            });
+            if (height[0] > 0) {
+                if (first != 0 && height[0] != first) return true;
+                first = height[0];
+            }
+            SystemClock.sleep(30);
+        }
+        return false;
     }
 
     private void checkPendingStartup(Instrumentation instrumentation) throws Exception {
@@ -232,7 +233,7 @@ public final class ChildgramWidgetChecks {
             instrumentation.runOnMainSync(() -> ChildgramParentalSettings.setBlockWidgets(false));
             starter.start();
             expect("pending startup requests a binding", context.bound.await(2, TimeUnit.SECONDS));
-            Object binding = connection(remote);
+            Object binding = firstProcess(remote);
             expect("startup waits for the withheld service callback", binding != null
                     && field(binding.getClass(), "engine").get(binding) == null && finished.getCount() == 1);
             AndroidUtilities.runOnUIThread(() -> {
@@ -263,12 +264,7 @@ public final class ChildgramWidgetChecks {
                 pending.close();
                 ChildgramParentalSettings.removePin();
             });
-            Object binding = connection(remote);
-            if (binding != null) {
-                Method drop = WidgetRemoteEngine.class.getDeclaredMethod("drop", binding.getClass());
-                drop.setAccessible(true);
-                synchronized (field(WidgetRemoteEngine.class, "lock").get(remote)) { drop.invoke(remote, binding); }
-            }
+            remote.debugDrop();
         }
     }
 
@@ -296,6 +292,9 @@ public final class ChildgramWidgetChecks {
             bound.countDown();
             return true;
         }
+        @Override public boolean bindIsolatedService(Intent intent, int flags, String name, Executor executor, ServiceConnection connection) {
+            return bindService(intent, connection, flags);
+        }
         @Override public void unbindService(ServiceConnection connection) { }
 
         void connect() {
@@ -305,9 +304,10 @@ public final class ChildgramWidgetChecks {
         }
     }
 
-    private static Object connection(WidgetRemoteEngine remote) throws Exception {
+    private static Object firstProcess(WidgetRemoteEngine remote) throws Exception {
         synchronized (field(WidgetRemoteEngine.class, "lock").get(remote)) {
-            return field(WidgetRemoteEngine.class, "connection").get(remote);
+            List<?> processes = (List<?>) field(WidgetRemoteEngine.class, "processes").get(remote);
+            return processes.isEmpty() ? null : processes.get(0);
         }
     }
 

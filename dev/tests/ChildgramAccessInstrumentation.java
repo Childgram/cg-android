@@ -28,8 +28,11 @@ import org.telegram.ui.ChatActivity;
 import org.telegram.ui.ChildgramParentalActivity;
 import org.telegram.ui.ChildgramParentalPinActivity;
 import org.telegram.ui.ChildgramUsageActivity;
+import org.telegram.ui.Components.BottomSheetWithRecyclerListView;
 import org.telegram.ui.ContactsActivity;
 import org.telegram.ui.DialogsActivity;
+import org.telegram.ui.Dictation.SpeechSettingsActivity;
+import org.telegram.ui.Gifts.GiftRecipientSheet;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PhotoViewer;
 import org.telegram.ui.ProfileActivity;
@@ -53,6 +56,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -448,6 +452,7 @@ public final class ChildgramAccessInstrumentation extends Instrumentation {
         Object[][] screens = {
                 {new DialogsActivity(new Bundle()), "dialogs"},
                 {new SettingsActivity(), "settings"},
+                {new SpeechSettingsActivity(), "settings"},
                 {new ContactsActivity(new Bundle()), "contacts"},
                 {new CallLogActivity(), "calls"},
                 {new ProfileActivity(new Bundle()), "profile"},
@@ -565,10 +570,49 @@ public final class ChildgramAccessInstrumentation extends Instrumentation {
                 return visibleGift.invoke(null, activity) == null && screen != null
                         && originalKey.equals(fieldValue(screen, "key")) && (Long) fieldValue(screen, "owner") == originalOwner;
             });
+            checkGiftRecipientModes(activity, visibleGift);
         } finally {
             onMainChecked(() -> {
                 if (ordinary[0] != null) ordinary[0].dismiss();
                 if (gift[0] != null) gift[0].dismiss();
+            });
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void checkGiftRecipientModes(Activity activity, Method visibleGift) throws Exception {
+        int account = UserConfig.selectedAccount;
+        long self = UserConfig.getInstance(account).getClientUserId();
+        MessagesController controller = MessagesController.getInstance(account);
+        Set<Long> loadingProfiles = (Set<Long>) fieldValue(controller, "loadingFullUsers");
+        Field recipientList = BottomSheetWithRecyclerListView.class.getDeclaredField("recyclerListView");
+        recipientList.setAccessible(true);
+        Method lastFragment = LaunchActivity.class.getDeclaredMethod("getLastFragment");
+        boolean[] reserved = {false};
+        GiftRecipientSheet[] sheet = new GiftRecipientSheet[1];
+        try {
+            // The picker asks for the viewer's profile if it is missing from the in-memory cache.
+            onMainChecked(() -> reserved[0] = controller.getUserFull(self) == null && loadingProfiles.add(self));
+            for (boolean gift : new boolean[]{true, false}) {
+                onMainChecked(() -> {
+                    BaseFragment source = (BaseFragment) lastFragment.invoke(null);
+                    expect("recipient picker has its own account's foreground fragment", source != null && source.getCurrentAccount() == account);
+                    // The Stars picker uses the normal gift mode without fetching the Premium catalogue.
+                    sheet[0] = gift ? GiftRecipientSheet.openStars(null)
+                            : GiftRecipientSheet.openMultiSelect(source, "Invite", "", "Done", 2, users -> {});
+                    expect("recipient picker opened", sheet[0] != null);
+                    // Keep the sheet and header visible without binding contacts or requesting their avatars.
+                    ((View) recipientList.get(sheet[0])).setVisibility(View.GONE);
+                });
+                awaitUi(gift ? "Stars recipient picker counts as gifts" : "bot invite picker does not count as gifts",
+                        () -> usageSheetVisible(sheet[0]) && visibleGift.invoke(null, activity) == (gift ? sheet[0] : null));
+                onMainChecked(() -> sheet[0].dismiss());
+                awaitUi("recipient picker detached", () -> !sheet[0].attachedToParent());
+            }
+        } finally {
+            onMainChecked(() -> {
+                if (sheet[0] != null && sheet[0].attachedToParent()) sheet[0].dismissInternal();
+                if (reserved[0]) loadingProfiles.remove(self);
             });
         }
     }

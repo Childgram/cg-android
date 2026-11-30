@@ -55,13 +55,18 @@ import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.Components.ForegroundDetector;
 import org.telegram.ui.Components.Premium.GiftPremiumBottomSheet;
 import org.telegram.ui.Components.SharedMediaLayout;
+import org.telegram.ui.Dictation.SpeechSettingsActivity;
 import org.telegram.ui.Gifts.AcquiredGiftsSheet;
 import org.telegram.ui.Gifts.ActiveAuctionsSheet;
 import org.telegram.ui.Gifts.AuctionBidSheet;
 import org.telegram.ui.Gifts.AuctionJoinSheet;
 import org.telegram.ui.Gifts.AuctionWearingSheet;
 import org.telegram.ui.Gifts.GiftMessageBottomSheet;
+import org.telegram.ui.Gifts.GiftRecipientSheet;
 import org.telegram.ui.Gifts.GiftSheet;
+import org.telegram.ui.Gifts.OnchainGiftConfirmSheet;
+import org.telegram.ui.Gifts.OnchainOfferSheet;
+import org.telegram.ui.Gifts.OnchainSellPriceSheet;
 import org.telegram.ui.Gifts.ProfileGiftsContainer;
 import org.telegram.ui.Gifts.ResaleGiftsFragment;
 import org.telegram.ui.Gifts.SelectGiftsBottomSheet;
@@ -316,6 +321,7 @@ public final class ChildgramUsageTracker {
                 || fragment instanceof ArchiveSettingsActivity || fragment instanceof SaveToGallerySettingsActivity
                 || fragment instanceof TopicsNotifySettingsFragments || fragment instanceof ProxySettingsActivity
                 || fragment instanceof RoundVideoSettingsActivity || fragment instanceof AudioRecorderSettingsActivity
+                || fragment instanceof SpeechSettingsActivity
                 || fragment instanceof HeaderSettingsActivity || fragment instanceof DebugSettingsActivity
                 || fragment instanceof ThemeActivity || fragment instanceof UserInfoActivity
                 || fragment instanceof SessionsActivity || fragment instanceof ChildgramUsageActivity
@@ -327,10 +333,12 @@ public final class ChildgramUsageTracker {
     }
 
     private static boolean isGiftSheet(BottomSheet sheet) {
+        if (sheet instanceof GiftRecipientSheet) return ((GiftRecipientSheet) sheet).isSelectingGiftRecipient();
         return sheet instanceof GiftSheet || sheet instanceof StarGiftSheet || sheet instanceof StarGiftPreviewSheet
                 || sheet instanceof SendGiftSheet || sheet instanceof GiftMessageBottomSheet
                 || sheet instanceof SelectGiftsBottomSheet || sheet instanceof ResaleGiftsFragment.SelectGiftSheet
                 || sheet instanceof GiftOfferSheet || sheet instanceof SellGiftEnterPriceSheet
+                || sheet instanceof OnchainGiftConfirmSheet || sheet instanceof OnchainOfferSheet || sheet instanceof OnchainSellPriceSheet
                 || sheet instanceof CraftGiftSheet || sheet instanceof ProfileGiftsContainer.UnpinSheet
                 || sheet instanceof ActiveAuctionsSheet || sheet instanceof AuctionJoinSheet
                 || sheet instanceof AuctionBidSheet || sheet instanceof AuctionWearingSheet
