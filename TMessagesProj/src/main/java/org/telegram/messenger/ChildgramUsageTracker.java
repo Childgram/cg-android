@@ -30,6 +30,7 @@ import org.telegram.ui.IntroActivity;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.LoginActivity;
 import org.telegram.ui.LiteModeSettingsActivity;
+import org.telegram.ui.NewsActivity;
 import org.telegram.ui.NewsHiddenChannelsActivity;
 import org.telegram.ui.NewsSettingsActivity;
 import org.telegram.ui.NotificationsCustomSettingsActivity;
@@ -315,6 +316,7 @@ public final class ChildgramUsageTracker {
         }
         if (fragment instanceof BotProfileWidgetActivity) return "profile";
         if (fragment instanceof DialogsActivity) return "dialogs";
+        if (fragment instanceof NewsActivity) return ((NewsActivity) fragment).getChildgramUsageKey();
         if (fragment instanceof SettingsActivity || fragment instanceof PrivacySettingsActivity
                 || fragment instanceof PrivacyControlActivity || fragment instanceof PrivacyUsersActivity
                 || fragment instanceof NotificationsSettingsActivity || fragment instanceof NotificationsCustomSettingsActivity

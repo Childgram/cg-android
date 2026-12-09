@@ -53,6 +53,7 @@ import org.telegram.messenger.browser.Browser;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.ChatObject;
+import org.telegram.messenger.ChildgramParentalSettings;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaDataController;
@@ -257,11 +258,12 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         getNotificationCenter().addWeakObserver(this, NotificationCenter.channelNewsUpdated);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.didReceiveNewMessages);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.newsSettingsUpdated);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.childgramChannelRestrictionChanged);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.newsFeedRead);
         getNotificationCenter().addWeakObserver(this, NotificationCenter.dialogsNeedReload);
         loadArchiveForSources();
         // [NEWS-SETTINGS] the saved settings without loading a feed; News opens on the tab the user left it on
-        shownTab = NewsSettings.isOpenAdded(currentAccount) ? 1 : 0;
+        shownTab = initialTab();
         NewsSettings.load(currentAccount);
         for (int i = 0; i < reads.length; i++) reads[i] = new FeedReports.Reads(currentAccount, surface(i));
         AndroidUtilities.runOnUIThread(telemetryTick, 100);
@@ -270,7 +272,9 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     @Override public void didReceivedNotification(int id, int account, Object... args) {
-        if (id == NotificationCenter.channelNewsUpdated) {
+        if (id == NotificationCenter.childgramChannelRestrictionChanged) {
+            if (ChildgramParentalSettings.blockChannels()) restoreTab();
+        } else if (id == NotificationCenter.channelNewsUpdated) {
             loadFeed(1, true);
         } else if (id == NotificationCenter.newsSettingsUpdated) {
             // [NEWS-SETTINGS] the server's settings differ from the device's (another session, or the first load)
@@ -427,6 +431,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 }
                 if (current != lastSelectedPage) {
                     lastSelectedPage = current;
+                    org.telegram.messenger.ChildgramUsageTracker.refreshVisibleScreen();
                     maybeRefreshOnOpen(current);
                     trackNewPostsSeen(current);
                     updateNewPostsPill(current, true);
@@ -444,7 +449,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 return false;
             }
             @Override protected boolean canScrollBackward(MotionEvent e) {
-                return !isPinching() && !isRowSwipeCandidate(false) && super.canScrollBackward(e);
+                return !ChildgramParentalSettings.blockChannels() && !isPinching() && !isRowSwipeCandidate(false) && super.canScrollBackward(e);
             }
             // The main tabs' pager gives up a swipe, both ways, over a child that can scroll back: on Added this pager
             // could, and swipes toward Chats went nowhere. Which way the feed pager scrolls is canParentTabsSlide()'s call.
@@ -453,6 +458,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             }
         };
         pager.setAllowDisallowInterceptTouch(false);
+        // setAdapter immediately creates and loads its first page.
+        pager.currentPosition = shownTab;
         pager.setAdapter(new ViewPagerFixed.Adapter() {
             @Override public int getItemCount() { return 2; }
             @Override public int getItemViewType(int position) { return position; }
@@ -569,23 +576,31 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 return navigationBarHeight + dp(DialogsActivity.MAIN_TABS_HEIGHT_WITH_MARGINS + (isInterestsButtonVisible() ? 60 : 0));
             }
         });
-        // [NEWS-SETTINGS] the tab the user left News on
-        if (pager.getCurrentPosition() != shownTab) {
-            restoringTab = true;
-            pager.setPosition(shownTab);
-            restoringTab = false;
-        }
         return root;
+    }
+
+    private int initialTab() {
+        return ChildgramParentalSettings.blockChannels() || NewsSettings.isOpenAdded(currentAccount) ? ADDED : 0;
     }
 
     /** [NEWS-SETTINGS] The server remembers another tab: News opens there, unless the user is in it or picked one. */
     private void restoreTab() {
-        int tab = NewsSettings.isOpenAdded(currentAccount) ? 1 : 0;
-        if (tabChosen || wasSelected || tab == shownTab) return;
+        boolean restricted = ChildgramParentalSettings.blockChannels();
+        if (!restricted && (tabChosen || wasSelected)) return;
+        int tab = initialTab();
         shownTab = tab;
-        if (pager == null || pager.getCurrentPosition() == tab) return;
+        if (pager == null || pager.getCurrentPosition() == tab && !(restricted && pager.isManualScrolling())) return;
         restoringTab = true;
+        // A tap animation can still be sliding from Added to For You when the restriction changes.
         pager.setPosition(tab);
+        if (restricted) {
+            pager.getCurrentView().setTranslationX(0);
+            if (tabs != null) {
+                tabs.stopAnimatingIndicator();
+                tabs.setEnabled(true);
+                tabs.selectTabWithId(tab, 1f);
+            }
+        }
         restoringTab = false;
     }
 
@@ -918,6 +933,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         boolean visible = searching && !TextUtils.isEmpty(searchQuery);
         if (searchResultsVisible == visible) return;
         searchResultsVisible = visible;
+        org.telegram.messenger.ChildgramUsageTracker.refreshVisibleScreen();
         UniversalRecyclerView results = feeds[SEARCH].list;
         animateVisible(pager, !visible, 1f);
         animateVisible(results, visible, 1f);
@@ -1030,7 +1046,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
 
     private void loadFeed(int page, boolean refresh) {
         FeedState state = feeds[page];
-        if (destroyed) return;
+        if (destroyed || page == 0 && ChildgramParentalSettings.blockChannels()) return;
         if (state.loading) {
             state.refreshPending |= refresh;
             return;
@@ -2001,7 +2017,12 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         // Header gestures navigate the main tabs. On the feed, a swipe toward the next page goes to Chats from either
         // page; a swipe back from Added returns to For you (the feed pager's), from For you it is the main tabs'.
         if (event.getRawY() < location[1] + simpleActionBar.getHeight()) return true;
-        return forward || pager.getCurrentPosition() <= 0;
+        return forward || pager.getCurrentPosition() <= 0 || ChildgramParentalSettings.blockChannels();
+    }
+
+    public String getChildgramUsageKey() {
+        if (searchResultsVisible || pager == null) return "other";
+        return pager.getCurrentPosition() == ADDED ? "news_added" : "news_for_you";
     }
 
     @Override public void onParentScrollToTop() {
@@ -2139,6 +2160,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         getNotificationCenter().removeObserver(this, NotificationCenter.channelNewsUpdated);
         getNotificationCenter().removeObserver(this, NotificationCenter.didReceiveNewMessages);
         getNotificationCenter().removeObserver(this, NotificationCenter.newsSettingsUpdated);
+        NotificationCenter.getGlobalInstance().removeObserver(this, NotificationCenter.childgramChannelRestrictionChanged);
         getNotificationCenter().removeObserver(this, NotificationCenter.newsFeedRead);
         getNotificationCenter().removeObserver(this, NotificationCenter.dialogsNeedReload);
         Bulletin.removeDelegate(this);
@@ -3976,6 +3998,10 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
      */
     private FilterTabsView createTabs(Context context) {
         FilterTabsView view = new FilterTabsView(context, resourceProvider) {
+            @Override public void scrollToTab(Tab tab, int position) {
+                if (tab.id == 0 && ChildgramParentalSettings.blockChannels()) return;
+                super.scrollToTab(tab, position);
+            }
             @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 int width = 2 * dp(23.5f - 12) + getPaddingLeft() + getPaddingRight(), tabs = 0;
                 for (int i = 0; i < getTabsCount(); i++) tabs += getTab(i).getWidth(false) + dp(24);
@@ -4021,7 +4047,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         view.addTab(0, 0, getString(R.string.NewsForYou), false, false, false);
         view.addTab(1, 1, getString(R.string.Added), false, false, false);
         view.finishAddingTabs(false);
-        view.selectTabWithId(0, 1f);
+        view.selectTabWithId(pager.getCurrentPosition(), 1f);
         return view;
     }
 
@@ -4155,7 +4181,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     private void loadFeedOpenRefresh(int page) {
-        if (destroyed || page != 0 && page != 1) return;
+        if (destroyed || page != 0 && page != 1 || page == 0 && ChildgramParentalSettings.blockChannels()) return;
         FeedState state = feeds[page];
         if (state.openRefreshInFlight || state.loading) return;
         state.openRefreshInFlight = true;

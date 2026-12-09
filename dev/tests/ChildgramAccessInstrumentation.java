@@ -8,10 +8,13 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.TextView;
 
@@ -30,11 +33,15 @@ import org.telegram.ui.ChildgramParentalActivity;
 import org.telegram.ui.ChildgramParentalPinActivity;
 import org.telegram.ui.ChildgramUsageActivity;
 import org.telegram.ui.Components.BottomSheetWithRecyclerListView;
+import org.telegram.ui.Components.FilterTabsView;
+import org.telegram.ui.Components.ViewPagerFixed;
 import org.telegram.ui.ContactsActivity;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.Dictation.SpeechSettingsActivity;
 import org.telegram.ui.Gifts.GiftRecipientSheet;
 import org.telegram.ui.LaunchActivity;
+import org.telegram.ui.MainTabsActivity;
+import org.telegram.ui.NewsActivity;
 import org.telegram.ui.NewsHiddenChannelsActivity;
 import org.telegram.ui.NewsSettingsActivity;
 import org.telegram.ui.PhotoViewer;
@@ -71,6 +78,7 @@ public final class ChildgramAccessInstrumentation extends Instrumentation {
     private boolean verifyPrivacy;
     private boolean verifyUsage;
     private boolean verifyUsageUi;
+    private boolean verifyNews;
     private boolean verifyBubble;
     private final Bundle bubbleTimes = new Bundle();
     private boolean verifyPip;
@@ -86,6 +94,7 @@ public final class ChildgramAccessInstrumentation extends Instrumentation {
         usageOnly = arguments != null && "true".equals(arguments.getString("usage_only"));
         verifyUsage = usageOnly || arguments != null && "true".equals(arguments.getString("verify_usage"));
         verifyUsageUi = arguments != null && "true".equals(arguments.getString("verify_usage_ui"));
+        verifyNews = arguments != null && "true".equals(arguments.getString("verify_news"));
         verifyBubble = arguments != null && "true".equals(arguments.getString("verify_bubble"));
         verifyPip = arguments != null && "true".equals(arguments.getString("verify_pip"));
         pipMode = arguments == null ? null : arguments.getString("pip_mode");
@@ -110,6 +119,10 @@ public final class ChildgramAccessInstrumentation extends Instrumentation {
         }
         if (failure == null && verifyUsageUi) {
             try { checkUsageWindows(); }
+            catch (Throwable error) { failure = error instanceof AssertionError ? error.getMessage() : error.getClass().getSimpleName(); }
+        }
+        if (failure == null && verifyNews) {
+            try { checkNewsUsage(); }
             catch (Throwable error) { failure = error instanceof AssertionError ? error.getMessage() : error.getClass().getSimpleName(); }
         }
         if (failure == null && !usageOnly) {
@@ -628,6 +641,148 @@ public final class ChildgramAccessInstrumentation extends Instrumentation {
                 if (sheet[0] != null && sheet[0].attachedToParent()) sheet[0].dismissInternal();
                 if (reserved[0]) loadingProfiles.remove(self);
             });
+        }
+    }
+
+    private void checkNewsUsage() throws Exception {
+        int account = UserConfig.selectedAccount;
+        long owner = UserConfig.getInstance(account).getClientUserId();
+        expect("news check has a signed-in test account", owner > 0);
+        SharedPreferences prefs = getTargetContext().getSharedPreferences("childgram_parental", Context.MODE_PRIVATE);
+        boolean hadBlock = prefs.contains("block_channels"), blocked = ChildgramParentalSettings.blockChannels();
+        MessagesController controller = MessagesController.getInstance(account);
+        // Offer the real News tab to a non-Premium test account for this process only.
+        Object config = controller.config.newsFeed;
+        Field value = config.getClass().getDeclaredField("value");
+        value.setAccessible(true);
+        String priorConfig = (String) value.get(config);
+        boolean enableNews = !controller.newsFeedAllowed();
+        Field session = ChildgramUsageTracker.class.getDeclaredField("session");
+        session.setAccessible(true);
+        Method last = LaunchActivity.class.getDeclaredMethod("getLastFragment");
+        Method visible = LaunchActivity.class.getDeclaredMethod("getLastFragmentIncludeMainTabs");
+        String launcher = homePackage();
+        String forYou = "news_for_you", added = "news_added";
+        try (ChildgramUsageStorageInstrumentation.BubbleFixture stats = ChildgramUsageStorageInstrumentation.openBubbleFixture(owner)) {
+            try {
+                onMainChecked(() -> ChildgramParentalSettings.setBlockChannels(true));
+                startActivitySync(new Intent(getTargetContext(), LaunchActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                awaitUi("main tab bar is ready", 20000, () -> last.invoke(null) instanceof MainTabsActivity
+                        && ((MainTabsActivity) last.invoke(null)).tabs != null);
+                onMainChecked(() -> {
+                    if (enableNews) {
+                        value.set(config, "enabled");
+                        NotificationCenter.getInstance(account).postNotificationName(NotificationCenter.appConfigUpdated);
+                    }
+                });
+                awaitUi("News button is visible", 10000, () -> {
+                    MainTabsActivity main = (MainTabsActivity) last.invoke(null);
+                    return main.tabs[1].isShown() && main.tabs[1].getGlobalVisibleRect(new Rect());
+                });
+                onMainChecked(() -> ((MainTabsActivity) last.invoke(null)).tabs[1].performClick());
+                awaitUi("News is the visible main tab", 10000, () -> visible.invoke(null) instanceof NewsActivity);
+                NewsActivity news = (NewsActivity) visible.invoke(null);
+                FilterTabsView tabs = (FilterTabsView) fieldValue(news, "tabs");
+                ViewPagerFixed pager = (ViewPagerFixed) fieldValue(news, "pager");
+                awaitNewsPage(session, owner, tabs, pager, 1, added);
+                onMainChecked(() -> expect("restricted News never created the algorithmic list",
+                        fieldValue(((Object[]) fieldValue(news, "feeds"))[0], "list") == null));
+
+                Rect tab = new Rect(), feed = new Rect();
+                awaitUi("For You tab and feed have touch bounds", () -> {
+                    ArrayList<View> matches = new ArrayList<>();
+                    tabs.findViewsWithText(matches, tabs.getTab(0).title, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+                    return !matches.isEmpty() && matches.get(0).getGlobalVisibleRect(tab) && pager.getGlobalVisibleRect(feed);
+                });
+                touchNews(tab.centerX(), tab.centerY(), tab.centerX());
+                SystemClock.sleep(600);
+                awaitNewsPage(session, owner, tabs, pager, 1, added);
+                touchNews(feed.centerX(), feed.centerY(), feed.right - feed.width() / 10);
+                SystemClock.sleep(600);
+                awaitNewsPage(session, owner, tabs, pager, 1, added);
+
+                Field restoring = NewsActivity.class.getDeclaredField("restoringTab");
+                restoring.setAccessible(true);
+                onMainChecked(() -> {
+                    ChildgramParentalSettings.setBlockChannels(false);
+                    // Exercise the real tap and animation without sending feed.setSelectedTab for this account.
+                    restoring.setBoolean(news, true);
+                });
+                touchNews(tab.centerX(), tab.centerY(), tab.centerX());
+                awaitNewsPage(session, owner, tabs, pager, 0, forYou);
+                long[] first = stats.totals(forYou, added);
+                expect("locked taps accrue time only on Added", first[1] >= 1000 && first[0] == 0);
+                SystemClock.sleep(1200);
+                onMainChecked(() -> {
+                    restoring.setBoolean(news, false);
+                    ChildgramParentalSettings.setBlockChannels(true);
+                });
+                awaitNewsPage(session, owner, tabs, pager, 1, added);
+                long[] switched = stats.totals(forYou, added);
+                expect("For You accrues its own interval", switched[0] >= 1000 && switched[1] == first[1]);
+                onMainChecked(() -> {
+                    ChildgramParentalSettings.setBlockChannels(false);
+                    restoring.setBoolean(news, true);
+                    tabs.scrollToTab(tabs.getTab(0), 0);
+                    ChildgramParentalSettings.setBlockChannels(true);
+                    restoring.setBoolean(news, false);
+                });
+                SystemClock.sleep(1200);
+                awaitNewsPage(session, owner, tabs, pager, 1, added);
+                onMainChecked(() -> expect("enabling restriction during animation leaves Added centered",
+                        pager.getCurrentView().getTranslationX() == 0f));
+                goHome(session, launcher);
+                long[] home = stats.totals(forYou, added);
+                expect("forced switch resumes only Added", home[0] == switched[0] && home[1] - switched[1] >= 1000);
+                bubbleTimes.putLong("newsForYouMs", home[0]);
+                bubbleTimes.putLong("newsAddedMs", home[1]);
+                Method label = ChildgramUsageActivity.class.getDeclaredMethod("label", ChildgramUsageStorage.Entry.class);
+                label.setAccessible(true);
+                onMainChecked(() -> {
+                    ChildgramUsageActivity usage = new ChildgramUsageActivity();
+                    for (int i = 0; i < 2; i++) {
+                        ChildgramUsageStorage.Entry row = new ChildgramUsageStorage.Entry();
+                        row.key = row.label = i == 0 ? forYou : added;
+                        String title = label.invoke(usage, row).toString();
+                        int newsTitle = getTargetContext().getResources().getIdentifier("NewsTitle", "string", getTargetContext().getPackageName());
+                        expect("statistics label matches News tab " + i, newsTitle != 0
+                                && title.contains(LocaleController.getString(newsTitle)) && title.contains(tabs.getTab(i).title));
+                        bubbleTimes.putString(row.key, title);
+                    }
+                });
+            } finally {
+                try {
+                    if (LaunchActivity.isResumed) goHome(session, launcher);
+                } finally {
+                    onMainChecked(() -> {
+                        ChildgramParentalSettings.setBlockChannels(blocked);
+                        if (!hadBlock) prefs.edit().remove("block_channels").commit();
+                        if (enableNews) value.set(config, priorConfig);
+                        expect("original channel restriction restored", ChildgramParentalSettings.blockChannels() == blocked
+                                && prefs.contains("block_channels") == hadBlock);
+                    });
+                }
+            }
+        }
+    }
+
+    private void awaitNewsPage(Field session, long owner, FilterTabsView tabs, ViewPagerFixed pager, int page, String key) throws Exception {
+        awaitUi("News indicator, pager and timer agree on " + key, () -> {
+            Object current = session.get(null);
+            return current != null && owner == (Long) fieldValue(current, "owner") && key.equals(fieldValue(current, "key"))
+                    && tabs.getCurrentTabId() == page && pager.getCurrentPosition() == page && !tabs.isAnimatingIndicator();
+        });
+    }
+
+    private void touchNews(int x, int y, int endX) {
+        long down = SystemClock.uptimeMillis();
+        int steps = x == endX ? 1 : 6;
+        for (int i = 0; i <= steps; i++) {
+            int action = i == 0 ? MotionEvent.ACTION_DOWN : i == steps ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
+            MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x + (endX - x) * i / steps, y, 0);
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try { sendPointerSync(event); } finally { event.recycle(); }
+            if (i < steps) SystemClock.sleep(25);
         }
     }
 

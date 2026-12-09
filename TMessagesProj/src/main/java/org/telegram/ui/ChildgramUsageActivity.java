@@ -215,6 +215,8 @@ public final class ChildgramUsageActivity extends UniversalFragment {
     private String label(ChildgramUsageStorage.Entry entry) {
         switch (entry.key) {
             case "dialogs": return getString(R.string.ChildgramUsageDialogs);
+            case "news_added": return getString(R.string.NewsTitle) + " · " + getString(R.string.Added);
+            case "news_for_you": return getString(R.string.NewsTitle) + " · " + getString(R.string.NewsForYou);
             case "settings": return getString(R.string.ChildgramUsageSettings);
             case "contacts": return getString(R.string.ChildgramUsageContacts);
             case "calls": return getString(R.string.ChildgramUsageCalls);

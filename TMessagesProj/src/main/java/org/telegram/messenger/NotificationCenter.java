@@ -65,6 +65,7 @@ public class NotificationCenter {
     public static final int hasNewContactsToImport = totalEvents++;
     public static final int channelNewsUpdated = totalEvents++;
     public static final int newsSettingsUpdated = totalEvents++;
+    public static final int childgramChannelRestrictionChanged = totalEvents++;
     public static final int newsFeedRead = totalEvents++;
     public static final int chatDidCreated = totalEvents++;
     public static final int chatDidFailCreate = totalEvents++;

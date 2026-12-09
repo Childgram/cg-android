@@ -86,6 +86,7 @@ public final class ChildgramParentalSettings {
 
     public static void setBlockChannels(boolean block) {
         preferences().edit().putBoolean("block_channels", block).apply();
+        NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.childgramChannelRestrictionChanged);
     }
 
     public static void setBlockGroups(boolean block) {

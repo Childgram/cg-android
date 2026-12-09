@@ -59,18 +59,21 @@ public final class ChildgramUsageStorageInstrumentation {
 
         /** Persisted foreground milliseconds for the main chat, the bubble chat, and all screens. */
         public long[] totals(long mainPeer, long bubblePeer) throws Exception {
+            return totals("chat:" + mainPeer, "chat:" + bubblePeer);
+        }
+
+        public long[] totals(String firstKey, String secondKey) throws Exception {
             return onStorageQueue(storage, () -> {
                 long[] times = new long[3];
                 SQLiteDatabase db = (SQLiteDatabase) storageField("database").get(storage);
                 if (db == null) return times; // Nothing has been saved yet.
-                String mainKey = "chat:" + mainPeer, bubbleKey = "chat:" + bubblePeer;
                 try (Cursor rows = db.rawQuery("SELECT screen, SUM(end_utc - start_utc) FROM intervals WHERE kind=? GROUP BY screen",
                         new String[]{Integer.toString(ChildgramUsageStorage.SCREEN)})) {
                     while (rows.moveToNext()) {
                         long duration = rows.getLong(1);
                         String key = rows.getString(0);
-                        if (mainKey.equals(key)) times[0] = duration;
-                        if (bubbleKey.equals(key)) times[1] = duration;
+                        if (firstKey.equals(key)) times[0] = duration;
+                        if (secondKey.equals(key)) times[1] = duration;
                         times[2] += duration;
                     }
                 }
@@ -133,11 +136,19 @@ public final class ChildgramUsageStorageInstrumentation {
             long yesterday = today - 24 * hour;
             storage.save("gift", "gifts", "gifts", yesterday, yesterday + 60_000, false);
             storage.save("legacy-other", "other", "other", yesterday + 60_000, yesterday + 120_000, false);
-            ChildgramUsageStorage.Report gifts = read(storage, "2026-10-30");
-            expect("gift and legacy other records remain separate", !gifts.failed && gifts.entries.size() == 2
-                    && gifts.entries.stream().anyMatch(entry -> entry.key.equals("gifts") && entry.total == 60_000)
-                    && gifts.entries.stream().anyMatch(entry -> entry.key.equals("other") && entry.total == 60_000));
-            expect("gift browsing is counted once and is not full-screen video", gifts.total == 120_000 && gifts.video == 0);
+            storage.save("news-1", "news_added", "news_added", yesterday + 120_000, yesterday + 130_000, false);
+            storage.save("news-2", "news_for_you", "news_for_you", yesterday + 130_000, yesterday + 150_000, false);
+            storage.save("news-3", "news_added", "news_added", yesterday + 150_000, yesterday + 155_000, false);
+            ChildgramUsageStorage.Report screens = read(storage, "2026-10-30");
+            expect("gift and legacy other records remain separate", !screens.failed && screens.entries.size() == 4
+                    && screens.entries.stream().anyMatch(entry -> entry.key.equals("gifts") && entry.total == 60_000)
+                    && screens.entries.stream().anyMatch(entry -> entry.key.equals("other") && entry.total == 60_000));
+            expect("revisiting Added accumulates its own tab time", screens.entries.stream().anyMatch(entry ->
+                    entry.key.equals("news_added") && entry.total == 15_000 && entry.hourlyTotal[0] == 15_000));
+            expect("For you retains its own tab time", screens.entries.stream().anyMatch(entry ->
+                    entry.key.equals("news_for_you") && entry.total == 20_000 && entry.hourlyTotal[0] == 20_000));
+            expect("screen browsing is counted once as foreground", screens.total == 155_000
+                    && screens.foreground == screens.total && screens.video == 0);
 
             char[] padding = new char[65_536];
             Arrays.fill(padding, 'x');
