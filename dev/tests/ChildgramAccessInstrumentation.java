@@ -22,6 +22,7 @@ import org.telegram.tgnet.tl.TL_account;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.BottomSheetTabsOverlay;
+import org.telegram.ui.BotProfileWidgetActivity;
 import org.telegram.ui.BubbleActivity;
 import org.telegram.ui.CallLogActivity;
 import org.telegram.ui.ChatActivity;
@@ -34,6 +35,8 @@ import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.Dictation.SpeechSettingsActivity;
 import org.telegram.ui.Gifts.GiftRecipientSheet;
 import org.telegram.ui.LaunchActivity;
+import org.telegram.ui.NewsHiddenChannelsActivity;
+import org.telegram.ui.NewsSettingsActivity;
 import org.telegram.ui.PhotoViewer;
 import org.telegram.ui.ProfileActivity;
 import org.telegram.ui.SettingsActivity;
@@ -367,6 +370,14 @@ public final class ChildgramAccessInstrumentation extends Instrumentation {
         channel.min = false;
         channel.left = true;
         expect("left channel denied", !policy.isAllowed(-channel.id));
+        TLRPC.TL_user self = new TLRPC.TL_user();
+        self.id = UserConfig.getInstance(account).getClientUserId();
+        self.self = true;
+        boolean[] newsJoinDenied = {false};
+        controller.addUserToChat(channel.id, self, 0, null, null, false, null, null,
+                result -> newsJoinDenied[0] = result == null, true);
+        expect("adding a nonmember channel to News is denied before joining",
+                newsJoinDenied[0] && !controller.isJoiningChannel(channel.id));
         channel.left = false;
         channel.kicked = true;
         expect("kicked channel denied", !policy.isAllowed(-channel.id));
@@ -453,9 +464,12 @@ public final class ChildgramAccessInstrumentation extends Instrumentation {
                 {new DialogsActivity(new Bundle()), "dialogs"},
                 {new SettingsActivity(), "settings"},
                 {new SpeechSettingsActivity(), "settings"},
+                {new NewsSettingsActivity(null), "settings"},
+                {new NewsHiddenChannelsActivity(null), "settings"},
                 {new ContactsActivity(new Bundle()), "contacts"},
                 {new CallLogActivity(), "calls"},
                 {new ProfileActivity(new Bundle()), "profile"},
+                {new BotProfileWidgetActivity(new Bundle()), "profile"},
                 {usage, "settings"},
                 {new ChildgramParentalActivity(), "settings"},
                 {new ChildgramParentalPinActivity(false, null), "settings"},

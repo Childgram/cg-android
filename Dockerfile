@@ -1,4 +1,4 @@
-FROM gradle:8.13-jdk17
+FROM gradle:9.9.2-jdk17
 
 ENV ANDROID_CMDLINE_TOOLS_VERSION=15859902
 ENV ANDROID_SDK_URL=https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_VERSION}_latest.zip
@@ -31,10 +31,8 @@ RUN sdkmanager \
     "platforms;android-${ANDROID_VERSION}" \
     "platform-tools" \
     "ndk;${ANDROID_NDK_VERSION}" \
+    "ndk;28.2.13676358" \
     "cmake;3.22.1"
-
-# The pinned Media3 submodule still compiles against API 35.
-RUN sdkmanager --sdk_root="${ANDROID_HOME}" "platforms;android-35" "build-tools;35.0.0"
 
 # Childgram reuses native compiler results across disposable release runners.
 RUN apt-get update && apt-get install -y --no-install-recommends ccache && \
@@ -46,9 +44,7 @@ CMD mkdir -p /home/source/TMessagesProj/build/outputs/apk && \
     mkdir -p /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_App \
              /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_AppHuawei \
              /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_AppStandalone && \
-    tar -C /home/source \
-        --exclude=./.git --exclude=.cxx --exclude=build --exclude=.gradle --exclude=./local.properties \
-        -cf - . | tar -C /home/gradle -xf - && \
+    cp -R /home/source/. /home/gradle && \
     cd /home/gradle && \
     gradle --parallel \
         :TMessagesProj_App:bundleBundleAfatRelease \

@@ -11,6 +11,7 @@ import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
 import org.telegram.tgnet.tl.TL_bots;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.BotProfileWidgetActivity;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.LaunchActivity;
@@ -288,6 +289,7 @@ public final class ChildgramAccess extends BaseController {
     }
 
     private long fragmentDialogId(BaseFragment fragment) {
+        if (fragment instanceof BotProfileWidgetActivity) return fragment.getArguments().getLong("user_id");
         if (!(fragment instanceof ChatActivity || fragment instanceof ProfileActivity || fragment instanceof TopicsFragment)) return 0;
         Bundle args = fragment.getArguments();
         if (args == null) return 0;

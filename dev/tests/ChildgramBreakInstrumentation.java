@@ -35,13 +35,13 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import org.telegram.messenger.voip.OrientationHelper;
 import org.telegram.messenger.voip.VoIPPreNotificationService;
 import org.telegram.ui.CallLogActivity;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Components.ChildgramBreakOverlay;
 import org.telegram.ui.Components.voip.VoIPWindowView;
 import org.telegram.ui.LaunchActivity;
-import org.webrtc.OrientationHelper;
 
 import java.io.File;
 import java.io.FileOutputStream;

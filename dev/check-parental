@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 
 # Build first with ./dev/build. The check does not open an activity or write to Telegram.
 docker run --rm -i --network none --platform linux/amd64 \
-    -v "$PWD:/workspace" -w /workspace childgram-android:36-ndk27 bash -se <<'CHECK'
+    -v "$PWD:/workspace" -w /workspace childgram-android:36-ndk27-gradle9.9.2 bash -se <<'CHECK'
 set -euo pipefail
 umask 077
 out=.local/checks/parental-debug

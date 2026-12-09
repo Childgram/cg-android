@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-image="childgram-android:36-ndk27"
+image="childgram-android:36-ndk27-gradle9.9.2"
 if [[ "${1:-}" == --help ]]; then
     cat <<'HELP'
 Usage: ./dev/build [--smoke] [Gradle tasks/options...]
@@ -16,7 +16,7 @@ Release also requires .local/firebase/google-services.json for child-gram.
 Dev builds enable FCM when that client configuration is present.
 Create the release signing key once with ./dev/signing-key --create, then keep a secure backup.
 All Childgram builds require .local/google-maps-api-key.txt for Maps SDK for Android.
-Default task: :TMessagesProj_App:assembleAfatDebug
+Default: :TMessagesProj_App:assembleAfatDebug and runtime classes for ./dev/check.
 Output: TMessagesProj_App/build/outputs/apk/afat/debug/app.apk
 Release: TMessagesProj_App/build/outputs/apk/afat/release/app.apk
 HELP
@@ -47,12 +47,12 @@ if $release && [[ $# != 0 ]]; then
 fi
 if [[ $# == 0 ]]; then
     if $release; then set -- :TMessagesProj_App:assembleAfatRelease
-    else set -- :TMessagesProj_App:assembleAfatDebug; fi
+    else set -- :TMessagesProj_App:assembleAfatDebug :TMessagesProj:bundleLibRuntimeToJarDebug; fi
 fi
 
-# QuickJS explicitly skips test262 (update=none); it is not an Android build input.
+# Nova and QuickJS mark their test262 suites update=none. Neither is an Android build input.
 if git submodule status --recursive | LC_ALL=C grep '^[+-U]' | LC_ALL=C grep -vE \
-    '^-[0-9a-f]{40} TMessagesProj/jni/twidget/widget-sandbox/packages/ios/Sources/CQuickJS/quickjs/test262$' >/dev/null; then
+    '^-[0-9a-f]{40} TMessagesProj/jni/twidget/(nova-safe/tests|widget-sandbox/packages/ios/Sources/CQuickJS/quickjs)/test262$' >/dev/null; then
     echo 'Submodules are incomplete or differ from upstream. Run:' >&2
     echo 'git submodule update --init --recursive --depth=1' >&2
     exit 1
@@ -88,8 +88,7 @@ docker run --rm --init --platform linux/amd64 \
             trap "ccache --show-stats" EXIT
         fi
         gradle --no-daemon --no-watch-fs --no-parallel --max-workers=4 --console=plain \
-            -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g" \
-            --project-cache-dir /workspace/.local/gradle-project "$@"
+            -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g" "$@"
     ' childgram-build "${args[@]}" "$@" 2>&1 | tee "$log"
 
 if $release; then ./dev/check-release; fi

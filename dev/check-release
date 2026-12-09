@@ -8,7 +8,7 @@ fi
 
 docker run --rm -i --network none --platform linux/amd64 \
     -v "$PWD:/workspace:ro" -v "$PWD/.local/checks/release:/workspace/.local/checks/release" \
-    -w /workspace childgram-android:36-ndk27 bash -se -- "$@" <<'CHECK'
+    -w /workspace childgram-android:36-ndk27-gradle9.9.2 bash -se -- "$@" <<'CHECK'
 set -euo pipefail
 trap 'echo "Release verification failed at line $LINENO." >&2' ERR
 umask 077

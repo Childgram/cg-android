@@ -1,7 +1,7 @@
 # Разработка Childgram
 
 Основа — [официальный Telegram для Android](https://github.com/TelegramMessenger/Telegram-Android),
-13.3.1 (7346), коммит `5fc363df8fdccbe9bf636a4be1a958c2832f3cd5`.
+13.4.6 (7421), коммит `4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7`.
 Исходники и закреплённые upstream-подмодули находятся прямо в этом репозитории.
 Основной код: `TMessagesProj/src/main/java/org/telegram`; интерфейс — `ui`,
 логика клиента — `messenger`, нативная часть — `TMessagesProj/jni`.
@@ -260,9 +260,10 @@ custom domain **update.childgram.org**, **Enforce HTTPS** после выдач�
 ## Где находятся инструменты
 
 - Сборка: Docker Desktop, Linux AMD64, официальный `Dockerfile` Telegram.
-  Java 17, Gradle 8.13, SDK 36/35, Build Tools 36.0.0/35.0.0, NDK 27.2.12479018,
-  CMake 3.22.1 находятся в образе `childgram-android:36-ndk27`.
-  В upstream Dockerfile добавлен SDK 35 для закреплённого подмодуля Media3.
+  Java 17, Gradle 9.9.2, SDK 36, Build Tools 36.0.0, NDK 27.2.12479018,
+  CMake 3.22.1 находятся в образе `childgram-android:36-ndk27-gradle9.9.2`.
+  Приложение и закреплённый подмодуль Media3 компилируются с SDK 36.
+  Для нативных модулей Media3 в образ также входит NDK 28.2.13676358.
 - Кэш Gradle: отдельный Docker volume `childgram-gradle`.
 - Эмулятор: уже установленный на этом Mac SDK в `~/Library/Android/sdk`.
   ARM64 Android 14 / API 34 с Google APIs. Новые глобальные SDK не нужны.
@@ -676,8 +677,8 @@ git submodule update --init --recursive --depth=1
 ./dev/build
 ```
 
-Вложенный `quickjs/test262` намеренно не загружается: upstream задаёт для него
-`update = none`, и Android-сборка его не использует. Остальные подмодули должны
+Для тестовых наборов `nova-safe/tests/test262` и `quickjs/test262` upstream
+задаёт `update = none`. Они не нужны Android-сборке. Остальные подмодули должны
 быть загружены и совпадать с закреплёнными ревизиями.
 
 Для очистки сборочных результатов можно передать Gradle задачу `clean`:

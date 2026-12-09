@@ -65,7 +65,7 @@ jobs:
           file: .local/docker-context/Dockerfile
           platforms: linux/amd64
           load: true
-          tags: childgram-android:36-ndk27
+          tags: childgram-android:36-ndk27-gradle9.9.2
           cache-from: type=gha,scope=childgram-toolchain
           cache-to: type=gha,scope=childgram-toolchain,mode=max
       - name: Check Firebase client configuration validation

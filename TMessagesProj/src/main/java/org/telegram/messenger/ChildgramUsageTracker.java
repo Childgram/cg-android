@@ -10,6 +10,7 @@ import android.view.View;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.ArchiveSettingsActivity;
 import org.telegram.ui.AudioRecorderSettingsActivity;
+import org.telegram.ui.BotProfileWidgetActivity;
 import org.telegram.ui.BubbleActivity;
 import org.telegram.ui.CallLogActivity;
 import org.telegram.ui.ChatActivity;
@@ -29,6 +30,8 @@ import org.telegram.ui.IntroActivity;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.LoginActivity;
 import org.telegram.ui.LiteModeSettingsActivity;
+import org.telegram.ui.NewsHiddenChannelsActivity;
+import org.telegram.ui.NewsSettingsActivity;
 import org.telegram.ui.NotificationsCustomSettingsActivity;
 import org.telegram.ui.NotificationsSettingsActivity;
 import org.telegram.ui.PhotoViewer;
@@ -37,7 +40,6 @@ import org.telegram.ui.PrivacyControlActivity;
 import org.telegram.ui.PrivacySettingsActivity;
 import org.telegram.ui.PrivacyUsersActivity;
 import org.telegram.ui.ProfileActivity;
-import org.telegram.ui.ProfileActivity2;
 import org.telegram.ui.ProxySettingsActivity;
 import org.telegram.ui.RoundVideoSettingsActivity;
 import org.telegram.ui.SaveToGallerySettingsActivity;
@@ -311,7 +313,7 @@ public final class ChildgramUsageTracker {
                     && isVisible(media.giftsContainer)) return "gifts";
             return "profile";
         }
-        if (fragment instanceof ProfileActivity2) return "profile";
+        if (fragment instanceof BotProfileWidgetActivity) return "profile";
         if (fragment instanceof DialogsActivity) return "dialogs";
         if (fragment instanceof SettingsActivity || fragment instanceof PrivacySettingsActivity
                 || fragment instanceof PrivacyControlActivity || fragment instanceof PrivacyUsersActivity
@@ -321,7 +323,8 @@ public final class ChildgramUsageTracker {
                 || fragment instanceof ArchiveSettingsActivity || fragment instanceof SaveToGallerySettingsActivity
                 || fragment instanceof TopicsNotifySettingsFragments || fragment instanceof ProxySettingsActivity
                 || fragment instanceof RoundVideoSettingsActivity || fragment instanceof AudioRecorderSettingsActivity
-                || fragment instanceof SpeechSettingsActivity
+                || fragment instanceof SpeechSettingsActivity || fragment instanceof NewsSettingsActivity
+                || fragment instanceof NewsHiddenChannelsActivity
                 || fragment instanceof HeaderSettingsActivity || fragment instanceof DebugSettingsActivity
                 || fragment instanceof ThemeActivity || fragment instanceof UserInfoActivity
                 || fragment instanceof SessionsActivity || fragment instanceof ChildgramUsageActivity

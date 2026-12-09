@@ -6,7 +6,7 @@ variant=debug
 package=org.childgram.messenger.beta
 
 docker run --rm -i --network none --platform linux/amd64 \
-    -v "$PWD:/workspace" -w /workspace childgram-android:36-ndk27 bash -se -- "$variant" "$package" <<'CHECK'
+    -v "$PWD:/workspace" -w /workspace childgram-android:36-ndk27-gradle9.9.2 bash -se -- "$variant" "$package" <<'CHECK'
 set -euo pipefail
 umask 077
 variant=$1

@@ -18,7 +18,7 @@ fi
 
 # Build first with ./dev/build. All Java/Android tools stay in the existing image.
 docker run --rm --init --platform linux/amd64 \
-    -v "$PWD:/workspace" -w /workspace childgram-android:36-ndk27 bash -euc '
+    -v "$PWD:/workspace" -w /workspace childgram-android:36-ndk27-gradle9.9.2 bash -euc '
     umask 077
     out=.local/checks/childgram
     classes=TMessagesProj/build/intermediates/runtime_library_classes_jar/debug/bundleLibRuntimeToJarDebug/classes.jar

@@ -9,15 +9,20 @@ import android.content.ServiceConnection;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.os.Binder;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
 
 import org.telegram.messenger.AppGlobalConfig;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ChildgramAccess;
 import org.telegram.messenger.ChildgramParentalSettings;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_bots;
+import org.telegram.ui.BotProfileWidgetActivity;
 import org.telegram.ui.Components.WidgetInlinePreview;
+import org.telegram.utils.server.config.ConfigBoolean;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -53,18 +58,18 @@ public final class ChildgramWidgetChecks {
         WidgetSandboxSession[] normal = new WidgetSandboxSession[1];
         WidgetSandboxSession[] previewSession = new WidgetSandboxSession[1];
         WidgetInlinePreview[] preview = new WidgetInlinePreview[1];
-        Object[] serverFlags = new Object[UserConfig.MAX_ACCOUNT_COUNT];
+        WidgetSandboxMessage[] profile = new WidgetSandboxMessage[1];
+        AtomicBoolean profileDisabled = new AtomicBoolean();
+        ConfigBoolean[] serverFlags = new ConfigBoolean[UserConfig.MAX_ACCOUNT_COUNT];
         boolean[] originalFlags = new boolean[serverFlags.length];
         boolean originalIsolated = WidgetEngine.isolated;
         String[] previewUrl = new String[1];
-        Field configHandler = field(AppGlobalConfig.ConfigBoolean.class, "handler");
-        Field configValue = null;
+        Field configValue = field(AppGlobalConfig.getInstance(0).widgetsDisabled.getClass(), "value");
         try {
             // Override only in-memory server flags; never send or persist account configuration.
             for (int account = 0; account < serverFlags.length; account++) {
-                serverFlags[account] = configHandler.get(AppGlobalConfig.getInstance(account).widgetsDisabled);
-                if (configValue == null) configValue = field(serverFlags[account].getClass(), "value");
-                originalFlags[account] = configValue.getBoolean(serverFlags[account]);
+                serverFlags[account] = AppGlobalConfig.getInstance(account).widgetsDisabled;
+                originalFlags[account] = serverFlags[account].get();
                 configValue.setBoolean(serverFlags[account], false);
             }
             WidgetEngine.isolated = true;
@@ -96,6 +101,19 @@ public final class ChildgramWidgetChecks {
                 deflater.write(HTML.getBytes(StandardCharsets.UTF_8));
             }
             widget.payload = compressed.toByteArray();
+            TL_bots.TL_botProfileWidget profileWidget = new TL_bots.TL_botProfileWidget();
+            profileWidget.payload = widget.payload;
+            long botId = 9_000_000_000_001L;
+            int profileAccount = UserConfig.selectedAccount;
+            AtomicBoolean profileAllowed = new AtomicBoolean();
+            instrumentation.runOnMainSync(() -> {
+                Bundle args = new Bundle();
+                args.putLong("user_id", botId);
+                profileAllowed.set(ChildgramAccess.getInstance(profileAccount).isFragmentAllowed(new BotProfileWidgetActivity(args)));
+                profile[0] = WidgetMedia.profileWidget(profileAccount, botId, profileWidget);
+            });
+            expect("unknown bot widget profile requires bot access", !profileAllowed.get());
+            expect("blocked profile widget creates no runtime", profile[0] == null);
             result.send_message = widget;
             int previewWidth = AndroidUtilities.dp(320);
             instrumentation.runOnMainSync(() -> {
@@ -134,6 +152,15 @@ public final class ChildgramWidgetChecks {
                 instrumentation.runOnMainSync(WidgetMedia::onParentalSettingsChanged);
             }
             expect("parent can allow native widgets", !WidgetSandboxSession.disabledByConfig());
+            instrumentation.runOnMainSync(() -> {
+                profile[0] = WidgetMedia.profileWidget(profileAccount, botId, profileWidget);
+                WidgetMedia.setPage(profile[0], new WidgetMedia.PageHost() {
+                    @Override public View hostView() { return null; }
+                    @Override public void restartWidget() {}
+                    @Override public void onWidgetsDisabled() { profileDisabled.set(true); }
+                });
+            });
+            expect("allowed profile widget has a runtime", profile[0] != null);
             WidgetSandboxSession.prewarmEngine(instrumentation.getTargetContext());
             WidgetSandboxSession.expectSession();
             normal[0] = new WidgetSandboxSession(instrumentation.getTargetContext(), HTML, false, 1);
@@ -164,6 +191,7 @@ public final class ChildgramWidgetChecks {
             expect("enabling restriction closes an existing remote session", normal[0].closed() && sessionHandle(normal[0]) == 0);
             expect("enabling restriction closes the live inline preview", previewSession[0].closed() && sessionHandle(previewSession[0]) == 0);
             expect("closed preview returns to its placeholder", field(WidgetInlinePreview.class, "message").get(preview[0]) == null);
+            expect("blocking dismisses the visible widget profile", profileDisabled.get());
             int normalStopped = normal[0].records, previewStopped = previewSession[0].records;
             SystemClock.sleep(600);
             instrumentation.waitForIdleSync();
@@ -181,6 +209,7 @@ public final class ChildgramWidgetChecks {
             try {
                 instrumentation.runOnMainSync(() -> {
                     if (preview[0] != null) preview[0].hide();
+                    if (profile[0] != null) WidgetMedia.releasePage(profile[0]);
                     if (normal[0] != null) normal[0].close();
                     if (previewSession[0] != null) previewSession[0].close();
                     ChildgramParentalSettings.removePin();

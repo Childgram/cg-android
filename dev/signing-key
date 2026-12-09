@@ -15,14 +15,14 @@ if [[ -s dev/release-certificate.sha256 ]]; then
     echo 'This project already has a release certificate. Restore .local/signing from backup; do not generate a replacement.' >&2
     exit 1
 fi
-docker image inspect childgram-android:36-ndk27 >/dev/null
+docker image inspect childgram-android:36-ndk27-gradle9.9.2 >/dev/null
 umask 077
 mkdir -p .local
 chmod 700 .local
 mkdir .local/signing
 docker run --rm --network none --platform linux/amd64 \
     -v "$PWD/.local/signing:/signing" -w /signing \
-    childgram-android:36-ndk27 bash -euc '
+    childgram-android:36-ndk27-gradle9.9.2 bash -euc '
         umask 077
         od -An -N32 -tx1 /dev/urandom | tr -d " \n" > password.txt
         printf "\n" >> password.txt

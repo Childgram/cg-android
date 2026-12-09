@@ -9,11 +9,13 @@ import android.graphics.Color;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.View;
+import android.widget.ImageView;
 
 import org.telegram.tgnet.TLRPC;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PhotoViewer;
 import org.telegram.utils.pip.PipCoordinator;
+import org.telegram.utils.pip.PipEnvironment;
 import org.telegram.utils.pip.PipSession;
 
 import java.io.File;
@@ -59,7 +61,7 @@ public final class ChildgramPipChecks {
         expect("PiP test mode is system or overlay", "system".equals(mode) || "overlay".equals(mode));
         boolean overlay = "overlay".equals(mode);
         expect("PiP permission matches the requested test mode", Settings.canDrawOverlays(instrumentation.getTargetContext()) == overlay);
-        expect("system PiP is supported and allowed", overlay || PipCoordinator.canEnterSystemPip());
+        expect("system PiP is supported and allowed", overlay || PipEnvironment.canUseSystemPip(instrumentation.getTargetContext()));
         main(() -> expect("PiP test starts without another viewer or activity", LaunchActivity.instance == null
                 && !PhotoViewer.hasInstance() && PhotoViewer.getPipInstance() == null));
         File video = new File(instrumentation.getTargetContext().getCacheDir(), "childgram-pip-fixture.mp4");
@@ -91,7 +93,7 @@ public final class ChildgramPipChecks {
             main(() -> {
                 expect("full-screen source is the synthetic message", viewer.getChildgramVideoMessage() == message);
                 expect("full-screen playback is absent from PiP", PhotoViewer.getChildgramPipVideoMessage() == null);
-                call(viewer, "switchToPip", new Class<?>[]{boolean.class}, false);
+                call(viewer, "switchToPip", new Class<?>[0]);
             });
             await("real floating player becomes visible inside the app", () -> {
                 session = (PipSession) get(viewer, "pipSession");
@@ -132,6 +134,21 @@ public final class ChildgramPipChecks {
             await("paused PiP no longer counts as playback", () -> PhotoViewer.getChildgramPipVideoMessage() == null
                     && current("currentPip") == null && trackedPip() == null && !session.content.isPlaying());
             checkBreakDim();
+            if (overlay) {
+                // Keep the paused decoder's real frame above the texture and check its pixels too.
+                Object host = get(session, "floating");
+                try {
+                    main(() -> {
+                        call(host, "onAppHidden", new Class<?>[0]);
+                        ImageView frame = (ImageView) get(host, "placeholderView");
+                        expect("last frame covers the floating texture", frame.isShown() && frame.getDrawable() != null);
+                    });
+                    SystemClock.sleep(300);
+                    checkBreakDim();
+                } finally {
+                    main(() -> call(host, "hidePlaceholder", new Class<?>[0]));
+                }
+            }
             main(() -> {
                 expect("paused PiP retains a candidate for later polling", PhotoViewer.hasChildgramPipVideo());
                 expect("pausing preserves the message source", viewer.getCurrentMessageObject() == message);
@@ -233,6 +250,9 @@ public final class ChildgramPipChecks {
             SharedConfig.appLocked = true;
             expect("app lock excludes PiP from usage", current("currentPip") == null);
             SharedConfig.appLocked = locked;
+            session.setFloatingHidden(true);
+            expect("hiding a floating window immediately stops attribution", PhotoViewer.getChildgramPipVideoMessage() == null);
+            session.setFloatingHidden(false);
             view.setAlpha(0);
             expect("hidden floating window does not count", PhotoViewer.getChildgramPipVideoMessage() == null);
             view.setAlpha(alpha);
